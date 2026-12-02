@@ -15,9 +15,38 @@ DB_PATH = os.path.join(BASE_DIR, "ctsa_shoushan.sqlite")
 
 templates = Jinja2Templates(directory=TEMPLATE_DIR)
 
+
+# 池長依賽事系列登錄，地方賽待查證後再加。可用年度賽事覆寫系列設定。
+MEET_POOL_LENGTHS = {
+    "XPORTS盃(春長)": 50,
+    "全國冬季短水道游泳錦標賽": 25,
+    "全國冬季短水道游泳錦標賽-3": 25,
+    "全國北區A(1)游泳錦標賽": 50,
+    "全國北區A(2)游泳錦標賽": 50,
+    "全國小學游泳錦標賽": 50,
+    "全國春季游泳錦標賽": 50,
+    "全國青年盃游泳錦標賽": 50,
+    "全國中正盃游泳錦標賽": 50,
+    "全國總統盃暨美津濃游泳錦標賽": 50,
+}
+
+STANDARD_POOL_LENGTHS = {
+    "全國小學錦標賽": 50,
+    "全國春季錦標賽": 50,
+    "全國冬季短水道錦標賽": 25,
+}
+
+
+def meet_pool_length(item):
+    if item.get("pool_length_m") in (25, 50):
+        return item["pool_length_m"]
+    return MEET_POOL_LENGTHS.get(item.get("activity_name")) or MEET_POOL_LENGTHS.get(
+        item.get("activity_short_name")
+    )
+
 # 資料庫連線輔助函式
 def get_db_connection():
-    conn = sqlite3.connect('ctsa_shoushan.sqlite')
+    conn = sqlite3.connect(DB_PATH)
     # 讓資料可以像 Python 字典一樣透過欄位名稱存取
     conn.row_factory = sqlite3.Row 
     return conn
@@ -38,18 +67,27 @@ async def get_standards():
 
     # 將 qualifying_standards 表中的所有資料撈出
     query = """
-        SELECT meet_name, gender, category_group, event_name, standard_time_text, standard_time_sec
-        FROM qualifying_standards
+        SELECT * FROM qualifying_standards
     """
     try:
         cursor.execute(query)
         rows = cursor.fetchall()
-        conn.close()
-        return [dict(row) for row in rows]
-    except Exception as e:
-        # 如果資料表還沒建立成功，回傳空陣列避免前端當機
-        conn.close()
+        fields = ("meet_name", "gender", "category_group", "event_name",
+                  "standard_time_text", "standard_time_sec")
+        standards = []
+        for row in rows:
+            standard = {field: row[field] for field in fields}
+            explicit_pool = row["pool_length_m"] if "pool_length_m" in row.keys() else None
+            standard["pool_length_m"] = (
+                explicit_pool if explicit_pool in (25, 50) else STANDARD_POOL_LENGTHS.get(standard["meet_name"])
+            )
+            standards.append(standard)
+        return standards
+    except sqlite3.OperationalError:
+        # 舊資料庫可能沒有達標標準資料表。
         return []
+    finally:
+        conn.close()
 
 # 修改後的 main.py 檔案片段
 
@@ -75,7 +113,10 @@ async def get_activities():
     rows = cursor.fetchall()
     conn.close()
 
-    return [dict(row) for row in rows]
+    activities = [dict(row) for row in rows]
+    for activity in activities:
+        activity["pool_length_m"] = meet_pool_length(activity)
+    return activities
 # 2.1 請將這段加在 main.py 裡面，原本的 @app.get("/api/results") 之前或之後都可以
 
 # 修改後的 main.py
@@ -155,6 +196,7 @@ async def search_results(
         raw_result = item.get('result_text') or ""
         cleaned_result = raw_result.split('Name:')[0].strip()
         item['result_text'] = cleaned_result
+        item['pool_length_m'] = meet_pool_length(item)
         results_list.append(item)
 
     return results_list

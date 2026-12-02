@@ -62,7 +62,7 @@
                                 <input type="checkbox" id="toggle25m-athlete" class="toggle-checkbox absolute block w-4 h-4 rounded-full bg-white border-2 border-slate-200 appearance-none cursor-pointer group-hover:border-blue-300"/>
                                 <label for="toggle25m-athlete" class="toggle-label block overflow-hidden h-4 rounded-full bg-slate-200 cursor-pointer"></label>
                             </div>
-                            <span class="text-xs font-bold text-slate-600 group-hover:text-slate-900 transition tracking-wide">含 25公尺</span>
+                            <span class="text-xs font-bold text-slate-600 group-hover:text-slate-900 transition tracking-wide">含 25 公尺項目</span>
                         </label>
                     </div>
 
@@ -70,6 +70,15 @@
                         <span id="filterIcon" class="mr-1 text-sm font-bold leading-none">+</span> 展開篩選條件(年度、項目)
                     </button>
                 </div>
+
+                <label class="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-600">
+                    池長
+                    <select id="athletePool" class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800">
+                        <option value="50">50m 長池</option>
+                        <option value="25">25m 短池</option>
+                        <option value="both">長短池比較</option>
+                    </select>
+                </label>
 
                 <div id="standardSelectors" class="hidden grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50/50 p-4 rounded-xl border border-slate-200 shadow-inner mt-2">
                     <div>
@@ -216,6 +225,35 @@
             if (secs === Infinity || isNaN(secs)) return 'N/A'; let m = Math.floor(secs / 60); let s = (secs % 60).toFixed(2);
             if (s.length < 5) s = s.padStart(5, '0'); return m > 0 ? `${m.toString().padStart(2, '0')}:${s}` : s;
         }
+        const poolLabels = {50: '50m 長池', 25: '25m 短池'};
+        const dateFormatter = new Intl.DateTimeFormat('zh-TW', {timeZone: 'UTC', year: 'numeric', month: '2-digit', day: '2-digit'});
+        const monthFormatter = new Intl.DateTimeFormat('zh-TW', {timeZone: 'UTC', year: 'numeric', month: 'numeric'});
+
+        function resultDate(item) {
+            const matchDate = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(item.match_dt || '');
+            const rawDate = /^(?:(\d{2,4})[/-])?(\d{1,2})[/-](\d{1,2})$/.exec(item.raw_date || '');
+            const schedule = /^\d+\s+(\d{1,2})\/(\d{1,2})\s+\d{1,2}:\d{2}/.exec(item.event_name || '');
+            const parts = matchDate || rawDate || (schedule && [null, null, schedule[1], schedule[2]]);
+            if (!parts) return null;
+            let year = Number(parts[1] || item.activity_year);
+            if (year > 0 && year < 1911) year += 1911;
+            const month = Number(parts[2]);
+            const day = Number(parts[3]);
+            if (!year || month < 1 || month > 12 || day < 1 || day > 31) return null;
+            const date = Date.UTC(year, month - 1, day);
+            return new Date(date).getUTCDate() === day ? date : null;
+        }
+
+        function resultSource(item) {
+            const date = resultDate(item);
+            const meet = item.activity_name || item.activity_short_name || '';
+            return [date === null ? item.activity_year : dateFormatter.format(date), meet].filter(Boolean).join(' · ');
+        }
+
+        function isRelaySplit(item) {
+            return (item.event_display || '').includes('棒');
+        }
+
         function getActiveEventsList(include25m) { return include25m ? juniorEvents.concat(baseStandardEvents) : baseStandardEvents; }
         
 		  function getStandardEventName(item, include25m) {
@@ -363,6 +401,7 @@
             const stdMeet = document.getElementById('stdMeet');
             const stdGender = document.getElementById('stdGender');
             const stdGroup = document.getElementById('stdGroup');
+            const athletePool = document.getElementById('athletePool');
             const toggle25mAthlete = document.getElementById('toggle25m-athlete');
             const toggleFiltersBtn = document.getElementById('toggleFiltersBtn');
             const advancedFilters = document.getElementById('advancedFilters');
@@ -376,6 +415,10 @@
             const tabAthlete = document.getElementById('tab-athlete'); 
             const tabEvent = document.getElementById('tab-event');
             const container = document.getElementById('resultsContainer');
+            container.addEventListener('click', event => {
+                const button = event.target.closest('[data-trend-event]');
+                if (button) openTrendChart(button.dataset.trendAthlete, button.dataset.trendEvent);
+            });
 
             // 🧠 賽事總覽的動態過濾 DOM
             const toggleEventFiltersBtn = document.getElementById('toggleEventFiltersBtn');
@@ -407,8 +450,16 @@
                 if (res.ok) { allStandardsDB = await res.json(); } 
             } catch (err) { console.error("無法加載達標門檻", err); }
 
-            baseStandardEvents.forEach(evt => {
-                filterContainer.innerHTML += `<label class="cursor-pointer"><input type="checkbox" value="${evt}" class="event-checkbox peer sr-only"><div class="px-3 py-1.5 text-xs font-bold rounded-lg border border-slate-200 text-slate-500 peer-checked:bg-blue-600 peer-checked:text-white peer-checked:border-blue-600 hover:bg-slate-100 transition shadow-sm">${evt}</div></label>`;
+            getActiveEventsList(true).forEach(evt => {
+                const juniorClass = juniorEvents.includes(evt) ? ' junior-event-filter hidden' : '';
+                filterContainer.innerHTML += `<label class="cursor-pointer${juniorClass}"><input type="checkbox" value="${evt}" class="event-checkbox peer sr-only"><div class="px-3 py-1.5 text-xs font-bold rounded-lg border border-slate-200 text-slate-500 peer-checked:bg-blue-600 peer-checked:text-white peer-checked:border-blue-600 hover:bg-slate-100 transition shadow-sm">${evt}</div></label>`;
+            });
+
+            toggle25mAthlete.addEventListener('change', () => {
+                filterContainer.querySelectorAll('.junior-event-filter').forEach(label => {
+                    label.classList.toggle('hidden', !toggle25mAthlete.checked);
+                    if (!toggle25mAthlete.checked) label.querySelector('input').checked = false;
+                });
             });
 
             function updateGroupOptions() {
@@ -422,8 +473,10 @@
                 panelStandard.classList.toggle('hidden', !toggleStandard.checked);
                 if(toggleStandard.checked) {
                     if (stdMeet.options.length === 0) {
-                        const meets = [...new Set(allStandardsDB.map(s => s.meet_name))];
-                        stdMeet.innerHTML = meets.map(m => `<option value="${m}">${m}</option>`).join('');
+                        const meets = new Map(allStandardsDB.map(s => [s.meet_name, s.pool_length_m]));
+                        stdMeet.innerHTML = [...meets].map(([meet, pool]) =>
+                            `<option value="${escapeHonorText(meet)}">${escapeHonorText(meet)} · ${poolLabels[pool] || '池長未確認'}</option>`
+                        ).join('');
                     }
                     updateGroupOptions();
                 }
@@ -541,12 +594,10 @@
                 const checkedEvents = Array.from(document.querySelectorAll('.event-checkbox:checked')).map(cb => cb.value);
                 const include25m = toggle25mAthlete.checked;
                 
-                let reqStandardMap = null;
-                if (toggleStandard.checked) {
-                    const sMeet = stdMeet.value; const sGen = stdGender.value; const sGroup = stdGroup.value;
-                    reqStandardMap = {};
-                    allStandardsDB.filter(s => s.meet_name === sMeet && s.gender === sGen && s.category_group === sGroup).forEach(s => reqStandardMap[s.event_name] = s.standard_time_sec);
-                }
+                const pools = athletePool.value === 'both' ? [50, 25] : [Number(athletePool.value)];
+                const standards = toggleStandard.checked
+                    ? allStandardsDB.filter(s => s.meet_name === stdMeet.value && s.gender === stdGender.value && s.category_group === stdGroup.value)
+                    : null;
 
                 container.innerHTML = '<div class="flex justify-center mt-12"><div class="animate-spin rounded-full h-8 w-8 border-b-2 border-slate-900"></div></div>';
 
@@ -554,29 +605,56 @@
                     const fetchPromises = selectedAthletes.map(name => fetch(`/api/results?name=${encodeURIComponent(name.trim())}`).then(res => res.json()));
                     const resultsArray = await Promise.all(fetchPromises);
 
-                    const athletesPbData = {}; let combinedHistory = []; 
-                    globalAthleteRawData = {}; 
+                    const bestByAthlete = {};
+                    const history = [];
+                    const unknownHistory = [];
+                    globalAthleteRawData = {};
 
                     selectedAthletes.forEach((name, index) => {
-                        let rawData = resultsArray[index];
-                        rawData.forEach(item => { item.standardEventName = getStandardEventName(item, include25m); });
-                        globalAthleteRawData[name] = rawData;
+                        const records = resultsArray[index].filter(item => (item.student_name || '').trim() === name);
+                        records.forEach(item => {
+                            item.standardEventName = getStandardEventName(item, include25m);
+                        });
 
-                        let pbData = rawData;
-                        if (checkedEvents.length > 0) pbData = pbData.filter(item => item.standardEventName && checkedEvents.includes(item.standardEventName));
-                        athletesPbData[name] = pbData;
+                        const filtered = records.filter(item => {
+                            return (!checkedEvents.length || checkedEvents.includes(item.standardEventName))
+                                && (include25m || !/^25公尺/.test(getStandardEventName(item, true) || ''));
+                        });
+                        const poolRecords = filtered.filter(item => pools.includes(item.pool_length_m));
+                        globalAthleteRawData[name] = poolRecords;
+                        bestByAthlete[name] = collectPoolBests(poolRecords);
 
-                        let histData = pbData; 
-                        if (yearInput) histData = histData.filter(item => String(item.activity_year) === yearInput);
-                        histData.forEach(item => combinedHistory.push({ ...item, athleteName: name }));
+                        filtered.forEach(item => {
+                            if (yearInput && String(item.activity_year) !== yearInput) return;
+                            const record = {...item, athleteName: name};
+                            if (pools.includes(item.pool_length_m)) history.push(record);
+                            else if (!item.pool_length_m) unknownHistory.push(record);
+                        });
                     });
 
-                    combinedHistory.sort((a, b) => (b.activity_year || 0) - (a.activity_year || 0));
+                    const recentFirst = (a, b) => (b.activity_year || 0) - (a.activity_year || 0);
                     container.innerHTML = '';
-                    
-                    if (selectedAthletes.length === 1) renderSinglePbBoard(selectedAthletes[0], athletesPbData[selectedAthletes[0]], container, include25m, reqStandardMap);
-                    else renderMultiCompareTable(selectedAthletes, athletesPbData, checkedEvents, container, include25m);
-                    renderHistoryList(combinedHistory, container, "歷屆參賽紀錄");
+                    const events = getActiveEventsList(include25m);
+                    if (selectedAthletes.length === 1) {
+                        const name = selectedAthletes[0];
+                        renderSinglePbBoard(name, bestByAthlete[name], container, events, pools, standards);
+                    } else {
+                        renderMultiCompareTable(selectedAthletes, bestByAthlete, container, events, pools, standards);
+                    }
+                    renderHistoryList(history.sort(recentFirst), container, "歷屆參賽紀錄");
+                    if (unknownHistory.length) {
+                        const details = document.createElement('details');
+                        details.className = 'mt-8';
+                        const summary = document.createElement('summary');
+                        summary.className = 'cursor-pointer text-sm font-bold text-slate-600';
+                        summary.textContent = `池長未確認的參賽紀錄（${unknownHistory.length} 筆）`;
+                        details.appendChild(summary);
+                        const records = document.createElement('div');
+                        records.className = 'mt-4';
+                        renderHistoryList(unknownHistory.sort(recentFirst), records, '歷屆參賽紀錄');
+                        details.appendChild(records);
+                        container.appendChild(details);
+                    }
 
                 } catch (error) { container.innerHTML = `<p class="text-center text-rose-500 bg-rose-50 p-4 rounded-lg text-sm font-bold">錯誤：${error.message}</p>`; }
             });
@@ -672,10 +750,10 @@
                             const stdName = item.standardEventName;
                             let pbBadge = ''; const cleanStudentName = item.student_name.trim();
 
-                            if (stdName && item.event_display !== '總成績' && lifetimeMap[cleanStudentName]) {
+                            if (stdName && item.pool_length_m && item.event_display !== '總成績' && lifetimeMap[cleanStudentName]) {
                                 let lifetimePbSecs = Infinity;
                                 lifetimeMap[cleanStudentName].forEach(lItem => {
-                                    if (lItem.standardEventName === stdName) {
+                                    if (lItem.standardEventName === stdName && lItem.pool_length_m === item.pool_length_m) {
                                         const lSecs = timeToSeconds(lItem.result_text); if (lSecs < lifetimePbSecs) lifetimePbSecs = lSecs;
                                     }
                                 });
@@ -716,112 +794,115 @@
             });
         });
 
-        // 渲染單人 PB 卡片
-        function renderSinglePbBoard(name, data, container, include25m, reqStandardMap) {
-            const activeEvents = getActiveEventsList(include25m);
-            const pbs = {}; activeEvents.forEach(evt => pbs[evt] = { indTime: Infinity, indItem: null, absTime: Infinity, absItem: null });
-            data.forEach(item => {
-                const strokeName = item.standardEventName; if (!strokeName) return;
-                let isInd = !(item.event_display && item.event_display.includes('棒'));
-                if (pbs[strokeName]) {
-                    let secs = timeToSeconds(item.result_text);
-                    if (secs !== Infinity) {
-                        if (isInd && secs < pbs[strokeName].indTime) { pbs[strokeName].indTime = secs; pbs[strokeName].indItem = item; }
-                        if (secs < pbs[strokeName].absTime) { pbs[strokeName].absTime = secs; pbs[strokeName].absItem = item; }
-                    }
+        function collectPoolBests(records) {
+            const bests = new Map();
+            for (const item of records) {
+                if (!item.standardEventName) continue;
+                const seconds = timeToSeconds(item.result_text);
+                if (!Number.isFinite(seconds)) continue;
+                const key = `${item.pool_length_m}:${item.standardEventName}`;
+                if (!bests.has(key)) bests.set(key, {});
+                const best = bests.get(key);
+                const result = {item, seconds};
+                if (!best.overall || seconds < best.overall.seconds) best.overall = result;
+                if (!isRelaySplit(item) && (!best.individual || seconds < best.individual.seconds)) {
+                    best.individual = result;
                 }
-            });
-            const validPbKeys = Object.keys(pbs).filter(k => pbs[k].absTime !== Infinity);
-            if (validPbKeys.length > 0) {
-                let pbHtml = `<div class="mb-12">
-                    <div class="flex flex-col sm:flex-row sm:items-baseline justify-between border-b border-slate-200 pb-4 mb-6">
-                        <h2 class="text-lg font-bold text-slate-900">${name} 生涯最佳成績 (PB)</h2>
-                        <span class="text-xs text-blue-500 font-semibold mt-1 sm:mt-0">👉 點擊卡片可查看該項目歷史成長曲線</span>
-                    </div>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">`;
-                
-                validPbKeys.forEach(stroke => {
-                    const record = pbs[stroke];
-                    let indDisplay = record.indItem ? cleanResultText(record.indItem.result_text) : '無紀錄';
-                    let absHtml = record.absTime < record.indTime ? `<span class="text-xs font-bold text-slate-400 ml-1">(${cleanResultText(record.absItem.result_text)})</span>` : '';
-                    const bottomItem = record.indItem || record.absItem;
-                    
-                    let isJuniorBadge = stroke.includes('25公尺') ? `<span class="absolute top-5 right-5 bg-purple-50 text-purple-600 text-[10px] font-bold px-2 py-0.5 rounded border border-purple-200 uppercase tracking-wide">25m</span>` : '';
-                    
-                    let stdBadgeHtml = '';
-                    if (reqStandardMap && reqStandardMap[stroke] !== undefined) {
-                        const targetSec = reqStandardMap[stroke];
-                        const mySec = record.absTime;
-                        const diff = (mySec - targetSec).toFixed(2);
-                        if (mySec <= targetSec) {
-                            stdBadgeHtml = `<div class="mt-2.5 inline-block px-2.5 py-0.5 bg-emerald-50 text-emerald-700 text-[11px] font-bold rounded-md border border-emerald-200 shadow-sm">達標 (-${Math.abs(diff)}s)</div>`;
-                        } else {
-                            stdBadgeHtml = `<div class="mt-2.5 inline-block px-2.5 py-0.5 bg-rose-50/60 text-rose-500 text-[11px] font-bold rounded-md border border-rose-100 shadow-sm">差 ${diff}s 達標</div>`;
-                        }
-                    }
-
-                    pbHtml += `<div onclick="openTrendChart('${name}', '${stroke}')" class="bg-white border border-slate-200/80 rounded-2xl p-6 shadow-sm hover:shadow-md hover:border-blue-500 cursor-pointer transition relative flex flex-col justify-between space-y-2">
-                        <div>
-                            <h3 class="text-sm font-bold text-slate-700 tracking-normal mb-1">${stroke}</h3>
-                            ${isJuniorBadge}
-                            <div class="text-2xl font-extrabold text-slate-900 tracking-tight tabular-nums mt-1">${indDisplay}${absHtml}</div>
-                        </div>
-                        <div class="flex flex-col items-start pt-1">
-                            ${stdBadgeHtml}
-                            <div class="text-xs font-medium text-slate-400 mt-3 truncate w-full tracking-wide">${bottomItem.activity_year || ''} ${bottomItem.activity_short_name || bottomItem.activity_name || ''}</div>
-                        </div>
-                    </div>`;
-                });
-                pbHtml += `</div></div>`; container.innerHTML += pbHtml;
-            } else { container.innerHTML += `<p class="text-center text-slate-400 text-sm mt-8">無成績數據</p>`; }
+            }
+            return bests;
         }
 
-        // 🧠 【智慧縮放隱藏版】成績比較表
-        function renderMultiCompareTable(athletes, dataMap, checkedEvents, container, include25m) {
-            const activeEventsList = getActiveEventsList(include25m);
-            const eventsToTrack = checkedEvents.length > 0 ? checkedEvents : activeEventsList;
-            const matrix = {}; eventsToTrack.forEach(evt => { matrix[evt] = {}; athletes.forEach(name => { matrix[evt][name] = { secs: Infinity, display: '-', item: null }; }); });
-            athletes.forEach(name => { dataMap[name].forEach(item => { const strokeName = item.standardEventName; if (strokeName && matrix[strokeName]) { let secs = timeToSeconds(item.result_text); if (secs < matrix[strokeName][name].secs) { matrix[strokeName][name] = { secs: secs, display: cleanResultText(item.result_text), item: item }; } } }); });
-            const activeEvents = eventsToTrack.filter(evt => athletes.some(name => matrix[evt][name].secs !== Infinity));
-            
-            if (activeEvents.length > 0) {
-                let tableHtml = `<div class="mb-12"><h2 class="text-lg font-bold text-slate-900 mb-1 border-b border-slate-200 pb-4">成績比較表</h2><p class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-4 mt-2">左右滑動查看所有選手 (將滑鼠移至成績上方可查看賽事來源)</p><div class="overflow-x-auto rounded-2xl border border-slate-200 shadow-sm relative bg-white"><table class="w-full text-left text-sm text-slate-800"><thead class="bg-slate-50 border-b border-slate-200"><tr><th class="px-4 py-4 font-bold text-xs text-slate-500 sticky left-0 z-20 bg-slate-50 border-r border-slate-200 whitespace-nowrap">賽事項目</th>`;
-                
-                let thMinWidth = 'min-w-[70px] md:min-w-[90px]';
-                if (athletes.length <= 2) thMinWidth = 'min-w-[90px] md:min-w-[110px]';
-                else if (athletes.length === 3) thMinWidth = 'min-w-[80px] md:min-w-[100px]';
+        function qualificationLabel(standards, pool, event, result) {
+            if (!standards) return '';
+            const standard = standards.find(row => row.pool_length_m === pool && row.event_name === event);
+            if (!Number.isFinite(standard?.standard_time_sec)) return '<div class="mt-1 text-xs text-slate-500">無對應標準</div>';
+            if (!result) return '<div class="mt-1 text-xs text-slate-500">無可供達標比較的個人成績</div>';
+            const difference = Math.round((result.seconds - standard.standard_time_sec) * 100) / 100;
+            return difference <= 0
+                ? `<div class="mt-1 text-xs font-bold text-emerald-700">達標（快 ${Math.abs(difference).toFixed(2)} 秒）</div>`
+                : `<div class="mt-1 text-xs font-bold text-rose-600">差 ${difference.toFixed(2)} 秒達標</div>`;
+        }
 
-                athletes.forEach(name => { tableHtml += `<th class="px-2 py-3 font-bold text-center border-l border-slate-200 ${thMinWidth} whitespace-nowrap text-slate-800">${name}</th>`; }); tableHtml += `</tr></thead><tbody class="divide-y divide-slate-100">`;
-                
-                activeEvents.forEach((evt, index) => {
-                    let minSecs = Infinity; athletes.forEach(name => { if (matrix[evt][name].secs < minSecs) minSecs = matrix[evt][name].secs; });
-                    let shortEvt = evt.replace('公尺', 'm'); 
-                    let isJuniorTag = evt.includes('25') ? `<br><span class="inline-block mt-1 bg-purple-50 text-purple-600 text-[9px] font-bold px-1.5 py-0.5 rounded border border-purple-200 uppercase">25m</span>` : '';
-                    
-                    tableHtml += `<tr class="bg-white hover:bg-slate-50 transition"><td class="px-3 py-4 font-bold text-xs text-slate-700 whitespace-nowrap sticky left-0 z-10 bg-white border-r border-slate-200 align-middle">${shortEvt} ${isJuniorTag}</td>`;
-                    
-                    athletes.forEach(name => {
-                        const data = matrix[evt][name]; 
-                        const isWinner = data.secs === minSecs && minSecs !== Infinity; 
-                        
-                        let dynamicTextSize = 'text-sm md:text-base'; 
-                        if (athletes.length >= 4) dynamicTextSize = 'text-xs md:text-sm';
+        function renderPoolBest(best, pool, event, standards, fastest = false) {
+            const individual = best?.individual;
+            const split = best?.overall && isRelaySplit(best.overall.item) ? best.overall : null;
+            const highlight = 'text-indigo-700 bg-indigo-50 rounded px-1';
+            const splitText = split
+                ? `<div class="mt-1 text-xs ${fastest ? highlight : 'text-slate-600'}">接力分段 ${formatSeconds(split.seconds)} · ${escapeHonorText(resultSource(split.item))}</div>`
+                : '';
+            return `<div>
+                <div class="text-xs font-bold text-slate-500">${poolLabels[pool]}</div>
+                <div class="text-lg font-extrabold tabular-nums ${fastest && !split ? highlight : ''}">${individual ? formatSeconds(individual.seconds) : '無個人成績'}</div>
+                ${individual ? `<div class="text-xs text-slate-500">${escapeHonorText(resultSource(individual.item))}</div>` : ''}
+                ${splitText}
+                ${qualificationLabel(standards, pool, event, individual)}
+            </div>`;
+        }
 
-                        const cellStyle = isWinner 
-                            ? `bg-indigo-50 text-indigo-600 font-extrabold shadow-[inset_0_0_0_1px_rgba(79,70,229,0.2)] rounded-lg scale-[1.02] transform transition-transform duration-200` 
-                            : 'text-slate-600 font-medium';
-                            
-                        const tooltipText = data.item ? `${data.item.activity_year} ${data.item.activity_short_name || data.item.activity_name || ''}` : '';
-                        const cursorStyle = data.item ? 'cursor-help hover:bg-slate-50' : '';
-                        
-                        tableHtml += `<td class="px-1.5 py-2.5 text-center border-l border-slate-100 align-middle ${isWinner ? 'p-[2px]' : ''}" title="${tooltipText}">
-                            <div class="py-2 px-1 rounded-lg ${cellStyle} ${cursorStyle} transition-colors">
-                                <div class="${dynamicTextSize} tracking-tight tabular-nums">${data.display}</div>
-                            </div>
-                        </td>`;
-                    }); tableHtml += `</tr>`;
-                }); tableHtml += `</tbody></table></div></div>`; container.innerHTML += tableHtml;
-            } else { container.innerHTML += `<p class="text-center text-slate-400 bg-gray-800 p-6 rounded-lg mb-8 border border-gray-700">該條件下無法進行成績比較</p>`; }
+        function poolDifference(bests, event, pools) {
+            if (pools.length !== 2) return '';
+            const long = bests.get(`50:${event}`)?.individual;
+            const short = bests.get(`25:${event}`)?.individual;
+            if (!long || !short) return '';
+            const difference = Math.round((short.seconds - long.seconds) * 100) / 100;
+            return `<div class="mt-2 text-xs font-bold text-slate-600">短池 − 長池 ${difference > 0 ? '+' : ''}${difference.toFixed(2)} 秒</div>`;
+        }
+
+        function renderSinglePbBoard(name, bests, container, events, pools, standards) {
+            const available = events.filter(event => pools.some(pool => bests.has(`${pool}:${event}`)));
+            if (!available.length) {
+                container.innerHTML += '<p class="text-center text-slate-500 text-sm mt-8">所選池長與項目無 PB 成績</p>';
+                return;
+            }
+            const cards = available.map(event => `<article class="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+                <h3 class="text-sm font-bold text-slate-800 mb-3">${event}</h3>
+                <div class="grid gap-3 ${pools.length === 2 ? 'grid-cols-2' : ''}">
+                    ${pools.map(pool => renderPoolBest(bests.get(`${pool}:${event}`), pool, event, standards)).join('')}
+                </div>
+                ${poolDifference(bests, event, pools)}
+                <button type="button" data-trend-athlete="${escapeHonorText(name)}" data-trend-event="${event}"
+                        class="mt-3 text-sm font-bold text-blue-700 hover:underline">查看成長圖</button>
+            </article>`).join('');
+            container.innerHTML += `<section class="mb-12">
+                <h2 class="text-lg font-bold text-slate-900 mb-4">${escapeHonorText(name)} 生涯最佳成績 (PB)</h2>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">${cards}</div>
+            </section>`;
+        }
+
+        function renderMultiCompareTable(athletes, bestsByAthlete, container, events, pools, standards) {
+            const available = events.filter(event => pools.some(pool =>
+                athletes.some(name => bestsByAthlete[name].has(`${pool}:${event}`))
+            ));
+            if (!available.length) {
+                container.innerHTML += '<p class="text-center text-slate-500 text-sm mt-8">所選池長與項目無成績可比較</p>';
+                return;
+            }
+            const columnWidth = athletes.length >= 4 ? 'min-w-[75px]' : 'min-w-[100px]';
+            const names = athletes.map(name => `<th scope="col" class="${columnWidth} px-2 py-3">${escapeHonorText(name)}</th>`).join('');
+            const rows = available.map(event => {
+                const fastestByPool = pools.map(pool => Math.min(...athletes.map(name =>
+                    bestsByAthlete[name].get(`${pool}:${event}`)?.overall.seconds ?? Infinity
+                )));
+                const cells = athletes.map(name => {
+                    const bests = bestsByAthlete[name];
+                    return `<td class="border-l border-slate-100 p-3 align-top">
+                        <div class="space-y-3">${pools.map((pool, index) => {
+                            const best = bests.get(`${pool}:${event}`);
+                            return renderPoolBest(best, pool, event, standards, best?.overall.seconds === fastestByPool[index]);
+                        }).join('')}</div>
+                        ${poolDifference(bests, event, pools)}
+                    </td>`;
+                }).join('');
+                return `<tr><th scope="row" class="sticky left-0 bg-white border-r border-slate-200 p-3 text-left whitespace-nowrap">${event}</th>${cells}</tr>`;
+            }).join('');
+            container.innerHTML += `<section class="mb-12">
+                <h2 class="text-lg font-bold text-slate-900 mb-4">成績比較表</h2>
+                <div class="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+                    <table class="w-full text-left text-sm"><thead class="bg-slate-50">
+                        <tr><th scope="col" class="sticky left-0 bg-slate-50 p-3 whitespace-nowrap">賽事項目</th>${names}</tr>
+                    </thead><tbody class="divide-y divide-slate-100">${rows}</tbody></table>
+                </div>
+            </section>`;
         }
 
         // 渲染歷屆參賽紀錄清單
@@ -844,7 +925,7 @@
                             ${athleteBadge}
                         </div>
                         <h3 class="text-sm font-bold text-slate-800 leading-tight">${item.group_display || ''} ${item.event_name || '賽事'}</h3>
-                        <p class="text-xs font-medium text-slate-400 mt-1">${item.activity_short_name || item.activity_name || ''}</p>
+                        <p class="text-xs font-medium text-slate-400 mt-1">${item.activity_short_name || item.activity_name || ''} · ${poolLabels[item.pool_length_m] || '池長未確認'}</p>
                     </div>
                     <div class="flex flex-col items-end w-full md:w-1/2">
                         <div class="text-2xl font-extrabold text-slate-900 tracking-tight tabular-nums">${displayResult}</div>
@@ -854,125 +935,96 @@
             }); historyHtml += `</div></div>`; container.innerHTML += historyHtml;
         }
 
-        // Chart.js 智慧圖表核心引擎
+        function buildTrendDataset(records, pool, eventName) {
+            const points = records.filter(item => item.pool_length_m === pool && item.standardEventName === eventName)
+                .map(item => ({x: resultDate(item), y: timeToSeconds(item.result_text), item}))
+                .filter(point => point.x !== null && Number.isFinite(point.y));
+            const individual = points.filter(point => !isRelaySplit(point.item));
+            const splitOnly = !individual.length && points.length > 0;
+            let displayed = splitOnly ? points : individual;
+
+            if (pool === 50) {
+                const bestByHalf = new Map();
+                for (const point of displayed) {
+                    const date = new Date(point.x);
+                    const half = date.getUTCFullYear() * 2 + Number(date.getUTCMonth() >= 6);
+                    if (!bestByHalf.has(half) || point.y < bestByHalf.get(half).y) bestByHalf.set(half, point);
+                }
+                displayed = [...bestByHalf.values()];
+            } else {
+                const uniquePoints = new Map(displayed.map(point => [
+                    JSON.stringify([point.x, point.y, point.item.activity_short_name || point.item.activity_name]), point
+                ]));
+                displayed = [...uniquePoints.values()];
+            }
+
+            const color = pool === 50 ? '#4f46e5' : '#a16207';
+            return {
+                label: `${poolLabels[pool]}${splitOnly ? '（接力分段）' : pool === 50 ? '（半年最佳）' : '（單場成績）'}`,
+                data: displayed.sort((a, b) => a.x - b.x),
+                showLine: pool === 50,
+                borderColor: color,
+                backgroundColor: color,
+                borderWidth: 2,
+                pointRadius: 5,
+                pointHoverRadius: 8,
+                tension: 0.2
+            };
+        }
+
         function openTrendChart(athleteName, eventName) {
-            const rawData = globalAthleteRawData[athleteName];
-            if (!rawData) return;
+            const records = globalAthleteRawData[athleteName] || [];
+            const datasets = [50, 25].map(pool => buildTrendDataset(records, pool, eventName))
+                .filter(dataset => dataset.data.length > 0);
+            if (!datasets.length) {
+                alert('此項目尚無比賽日期完整的成績可繪圖');
+                return;
+            }
 
-            let records = rawData.filter(item => item.standardEventName === eventName);
-            // 個人成績與接力分段不能放在同一條完賽趨勢線比較。
-            const individualRecords = records.filter(item => !(item.event_display || '').includes('棒') && Number.isFinite(timeToSeconds(item.result_text)));
-            const splitOnly = individualRecords.length === 0;
-            if (!splitOnly) records = individualRecords;
-            records = records.map(item => {
-                let month = 1;
-                if (item.match_dt) { month = parseInt(item.match_dt.split('-')[1], 10); } 
-                else if (item.raw_date) { month = parseInt(item.raw_date.split('/')[0], 10); }
-                let halfKey = month <= 6 ? 'H1' : 'H2';
-                
-                return {
-                    ...item,
-                    seconds: timeToSeconds(item.result_text),
-                    displayTime: cleanResultText(item.result_text),
-                    split: getSplitText(item.result_text),
-                    parsedYear: parseInt(item.activity_year, 10),
-                    halfKey: halfKey
-                };
-            }).filter(item => item.seconds !== Infinity && !isNaN(item.seconds));
+            const day = 24 * 60 * 60 * 1000;
+            const dates = datasets.flatMap(dataset => dataset.data.map(point => point.x));
+            const minDate = Math.min(...dates);
+            const maxDate = Math.max(...dates);
+            const datePadding = Math.max(15 * day, (maxDate - minDate) * 0.03);
 
-            if (records.length === 0) { alert("該項目尚無足夠的歷史成績繪製圖表"); return; }
+            document.getElementById('modalTitle').textContent = `${athleteName} · ${eventName}`;
+            document.getElementById('modalSubtitle').textContent = datasets
+                .map(dataset => `${dataset.label} ${dataset.data.length} 筆`).join(' · ');
+            document.getElementById('chartModal').classList.remove('hidden');
+            if (myChartInstance) myChartInstance.destroy();
 
-            records.sort((a, b) => parseInt(a.activity_year, 10) - parseInt(b.activity_year, 10));
-
-            let halvedMap = {};
-            records.forEach(r => {
-                let groupKey = `${r.parsedYear}-${r.halfKey}`;
-                if (!halvedMap[groupKey] || r.seconds < halvedMap[groupKey].seconds) { halvedMap[groupKey] = r; }
-            });
-
-            let filteredTrends = Object.values(halvedMap);
-            filteredTrends.sort((a, b) => {
-                if (a.parsedYear !== b.parsedYear) return a.parsedYear - b.parsedYear;
-                return a.halfKey === 'H1' ? -1 : 1;
-            });
-
-            const labels = filteredTrends.map(r => `${r.parsedYear} ${r.halfKey === 'H1' ? '上半' : '下半'}`);
-            const dataPoints = filteredTrends.map(r => r.seconds);
-
-            const minSec = Math.min(...dataPoints);
-            const maxSec = Math.max(...dataPoints);
-            const range = maxSec - minSec;
-            
-            const padding = range > 0 ? range * 0.12 : 0.2;
-            const chartMin = Math.max(0, minSec - padding);
-            const chartMax = maxSec + padding;
-
-            let calculatedStep = 1.0;
-            if (range <= 1.0) { calculatedStep = 0.1; } 
-            else if (range <= 3.0) { calculatedStep = 0.2; } 
-            else if (range <= 6.0) { calculatedStep = 0.5; }
-
-            document.getElementById('modalTitle').textContent = `${athleteName} - ${eventName}`;
-            document.getElementById('modalSubtitle').textContent = `歷年共 ${filteredTrends.length} 個賽期趨勢點 (每半年度精選最佳表現)`;
-
-            const modal = document.getElementById('chartModal');
-            modal.classList.remove('hidden');
-
-            const ctx = document.getElementById('growthChart').getContext('2d');
-            if (myChartInstance) { myChartInstance.destroy(); } 
-
-            myChartInstance = new Chart(ctx, {
-                type: 'line',
-                data: {
-                    labels: labels,
-                    datasets: [{
-                        label: splitOnly ? '接力分段秒數' : '完賽秒數',
-                        data: dataPoints,
-                        borderColor: '#4f46e5',     
-                        borderWidth: 2.5,
-                        backgroundColor: 'rgba(79, 70, 229, 0.04)', 
-                        fill: true,
-                        tension: 0.2,               
-                        pointRadius: 6,             
-                        pointHoverRadius: 9,
-                        pointBackgroundColor: '#4f46e5',
-                        pointBorderColor: '#fff',
-                        pointBorderWidth: 2
-                    }]
-                },
+            myChartInstance = new Chart(document.getElementById('growthChart').getContext('2d'), {
+                type: 'scatter',
+                data: {datasets},
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
                     plugins: {
-                        legend: { display: false }, 
                         tooltip: {
                             callbacks: {
-                                title: function(context) { return filteredTrends[context[0].dataIndex].activity_name; },
-                                label: function(context) {
-                                    const item = filteredTrends[context.dataIndex];
-                                    let text = `成績: ${item.displayTime}`;
-                                    if (item.split) text += ` (${item.split})`;
-                                    return text;
+                                title: ([point]) => resultSource(point.raw.item),
+                                label: ({dataset, raw}) => {
+                                    const split = getSplitText(raw.item.result_text);
+                                    return `${dataset.label} ${formatSeconds(raw.y)}${split ? `（${split}）` : ''}`;
                                 }
                             }
                         }
                     },
                     scales: {
                         x: {
-                            grid: { display: false }, 
-                            ticks: { font: { size: 11, weight: 'bold' }, color: '#94a3b8' }
+                            type: 'linear',
+                            min: minDate - datePadding,
+                            max: maxDate + datePadding,
+                            grid: {display: false},
+                            ticks: {
+                                maxTicksLimit: 6,
+                                callback: value => (maxDate - minDate < 60 * day ? dateFormatter : monthFormatter).format(value)
+                            }
                         },
                         y: {
-                            reverse: true,    
-                            min: chartMin,    
-                            max: chartMax,    
-                            grid: { color: '#f1f5f9' },
-                            ticks: {
-                                stepSize: calculatedStep, 
-                                font: { size: 11, family: 'monospace' },
-                                color: '#94a3b8',
-                                callback: function(value) { return formatSeconds(value); }
-                            }
+                            reverse: true,
+                            grace: '12%',
+                            ticks: {callback: value => formatSeconds(value)}
                         }
                     }
                 }
